@@ -1,0 +1,149 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump if HEAD is not already tagged"
+        required: true
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: write # Needed to push the release tag and create a GitHub Release
+
+jobs:
+  tag-and-build:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.1.0
+        with:
+          enable-cache: true
+
+      - name: Ensure HEAD has a semver tag
+        id: tag
+        shell: bash
+        env:
+          BUMP: ${{ inputs.bump || 'patch' }}
+        run: |
+          set -euo pipefail
+          EXISTING_TAG=$(git tag --points-at HEAD --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
+
+          if [ -n "$EXISTING_TAG" ]; then
+            echo "Using existing tag on HEAD: $EXISTING_TAG"
+            echo "tag=$EXISTING_TAG" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          LATEST_TAG=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1 || true)
+          if [ -z "$LATEST_TAG" ]; then
+            NEXT_TAG="v0.1.0"
+          else
+            VER="${LATEST_TAG#v}"
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$VER"
+            case "$BUMP" in
+              major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+              minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+              patch) PATCH=$((PATCH + 1)) ;;
+              *) echo "Invalid bump: $BUMP"; exit 1 ;;
+            esac
+            NEXT_TAG="v${MAJOR}.${MINOR}.${PATCH}"
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$NEXT_TAG" -m "Release $NEXT_TAG"
+          git push origin "$NEXT_TAG"
+
+          echo "Created and pushed $NEXT_TAG"
+          echo "tag=$NEXT_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Build wheel and sdist
+        run: uv build
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-packages
+          path: dist/*
+
+  publish:
+      needs: tag-and-build
+      runs-on: ubuntu-latest
+      environment: pypi # Optional: add approval reviewers in GitHub repo settings
+      permissions:
+        id-token: write # Needed for PyPI Trusted Publishing (OIDC)
+        contents: write # Needed to create the GitHub Release and upload assets
+      steps:
+        - uses: actions/checkout@v7
+          with:
+            fetch-depth: 0
+            ref: ${{ needs.tag-and-build.outputs.tag }}
+
+        - name: Install uv
+          uses: astral-sh/setup-uv@v8.1.0
+          with:
+            enable-cache: true
+
+        - name: Download build artifacts
+          uses: actions/download-artifact@v4
+          with:
+            name: dist-packages
+            path: dist
+
+        - name: Publish to PyPI
+          run: uv publish
+
+        - name: Create GitHub Release with generated notes and artifacts
+          env:
+            GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            TAG_NAME: ${{ needs.tag-and-build.outputs.tag }}
+          run: |
+            gh release create "$TAG_NAME" ./dist/* \
+              --title "$TAG_NAME" \
+              --generate-notes \
+              --verify-tag
+
+  sync-develop:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Merge main back into develop
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git fetch origin main develop --tags
+          git checkout -B develop origin/develop
+
+          if git merge --no-edit origin/main; then
+            git push origin develop
+            echo "Merged main into develop and pushed tags/commits."
+          else
+            echo "::error::Merge conflict while syncing main into develop. Resolve manually and push develop."
+            git merge --abort || true
+            exit 1
+          fi
