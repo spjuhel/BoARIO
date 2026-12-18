@@ -86,7 +86,7 @@ default-groups = ["dev"]
 
 [tool.setuptools.packages.find]
 where = ["."]  # list of folders that contain the packages (["."] by default)
-include = ["boario"]  # package names should match these glob patterns (["*"] by default)
+include = ["boario", "boario.utils"]  # package names should match these glob patterns (["*"] by default)
 exclude = []  # exclude packages matching these glob patterns (empty by default)
 
 [tool.ruff]
