@@ -85,7 +85,7 @@ jobs:
           name: dist-packages
           path: dist/*
 
-publish:
+  publish:
     needs: tag-and-build
     if: github.ref == 'refs/heads/main' && needs.tag-and-build.result == 'success'
     runs-on: ubuntu-latest
