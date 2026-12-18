@@ -21,6 +21,7 @@ import textwrap
 from collections.abc import Iterable
 
 import numpy as np
+import numpy.typing as npt
 import pymrio
 
 
@@ -95,18 +96,18 @@ class TempMemmap(np.memmap):
             )
             return self
         else:
-            ntf = tempfile.NamedTemporaryFile()
-            self = np.memmap.__new__(
-                subtype,
-                ntf,
-                dtype=dtype,
-                mode=mode,
-                offset=offset,
-                shape=shape,
-                order=order,
-            )
-            self._tmpfile = ntf
-            return self
+            with tempfile.NamedTemporaryFile() as ntf:
+                self = np.memmap.__new__(
+                    subtype,
+                    ntf,
+                    dtype=dtype,
+                    mode=mode,
+                    offset=offset,
+                    shape=shape,
+                    order=order,
+                )
+                self._tmpfile = ntf
+                return self
 
     def __del__(self):
         if hasattr(self, "_tmpfile") and self._tmpfile is not None:
@@ -123,7 +124,7 @@ class CustomNumpyEncoder(json.JSONEncoder):
         elif isinstance(obj, np.ndarray):
             return obj.tolist()
         else:
-            return super(CustomNumpyEncoder, self).default(obj)
+            return super().default(obj)
 
 
 def flatten(lst):
@@ -211,3 +212,31 @@ def print_summary(my_list):
         return textwrap.wrap(summary_string, width=80)
     else:
         return ""
+
+
+def as_3d(a: npt.NDArray, m: int, n: int) -> npt.NDArray:
+    """Reshape the first axis of a 2-D array to ``(m, n)`` without copying.
+
+    Parameters
+    ----------
+    a : numpy.ndarray
+        2-D array whose first axis has length ``m * n`` (region-major order).
+    m : int
+        Number of regions.
+    n : int
+        Number of sectors.
+
+    Returns
+    -------
+    numpy.ndarray
+        View of shape ``(m, n, a.shape[1])``.
+
+    Raises
+    ------
+    RuntimeError
+        If numpy would have to copy (incompatible memory layout).
+    """
+    v = a.reshape(m, n, a.shape[1])
+    if not np.may_share_memory(v, a):
+        raise RuntimeError("Reshape would copy; array layout is not compatible.")
+    return v

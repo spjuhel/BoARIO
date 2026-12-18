@@ -21,7 +21,6 @@ from __future__ import annotations
 import json
 import pathlib
 import typing
-from typing import Optional
 import warnings
 
 import numpy as np
@@ -31,12 +30,12 @@ import pymrio
 from pymrio.core.mriosystem import IOSystem
 
 from boario import DEBUG_TRACE, logger
-from boario.utils.misc import lexico_reindex, _fast_sum, _divide_arrays_ignore
+from boario.utils.misc import _divide_arrays_ignore, _fast_sum, as_3d, lexico_reindex
 
 __all__ = [
-    "ARIOBaseModel",
     "INV_THRESHOLD",
     "VALUE_ADDED_NAMES",
+    "ARIOBaseModel",
     "VA_idx",
     "lexico_reindex",
 ]
@@ -147,28 +146,22 @@ class ARIOBaseModel:
         monetary_factor: int = 10**6,
         temporal_units_by_step: int = 1,
         iotable_year_to_temporal_unit_factor: int = 365,
-        infinite_inventories_sect: Optional[list] = None,
-        inventory_dict: Optional[dict[str, int]] = None,
-        productive_capital_vector: Optional[
-            pd.Series | npt.NDArray | pd.DataFrame
-        ] = None,
-        productive_capital_to_VA_dict: Optional[dict] = None,
+        infinite_inventories_sect: list | None = None,
+        inventory_dict: dict[str, int] | None = None,
+        productive_capital_vector: pd.Series | npt.NDArray | pd.DataFrame | None = None,
+        productive_capital_to_VA_dict: dict | None = None,
     ) -> None:
 
         logger.debug("Initiating new ARIOBaseModel instance")
         # ############### Parameters variables #######################
         try:
             logger.info(
-                "IO system metadata :\n\t{}\n\t{}\n\t{}\n\t{}".format(
-                    str(pym_mriot.meta.description),
-                    str(pym_mriot.meta.name),
-                    str(pym_mriot.meta.system),
-                    str(pym_mriot.meta.version),
-                )
+                f"IO system metadata :\n\t{pym_mriot.meta.description!s}\n\t{pym_mriot.meta.name!s}\n\t{pym_mriot.meta.system!s}\n\t{pym_mriot.meta.version!s}"
             )
         except AttributeError:
             warnings.warn(
-                "It seems the MRIOT you loaded doesn't have metadata to print."
+                "It seems the MRIOT you loaded doesn't have metadata to print.",
+                stacklevel=2,
             )
 
         source_mriot = lexico_reindex(pym_mriot)
@@ -178,9 +171,10 @@ class ARIOBaseModel:
 
         if hasattr(source_mriot, "monetary_factor"):
             warnings.warn(
-                f"Custom monetary factor found in the IOSystem, continuing with this one ({getattr(source_mriot,'monetary_factor')})"
+                f"Custom monetary factor found in the IOSystem, continuing with this one ({source_mriot.monetary_factor})",
+                stacklevel=2,
             )
-            self.monetary_factor = getattr(source_mriot, "monetary_factor")
+            self.monetary_factor = source_mriot.monetary_factor
         else:
             self.monetary_factor = monetary_factor
         r"""int, default 10^6: Monetary unit factor (i.e. if the tables unit is 10^6 € instead of 1 €, it should be set to 10^6)."""
@@ -193,7 +187,8 @@ class ARIOBaseModel:
 
         if self.iotable_year_to_temporal_unit_factor != 365:
             warnings.warn(
-                "iotable_to_daily_step_factor is not set to 365 (days). This should probably not be the case if the IO tables you use are on a yearly basis."
+                "iotable_to_daily_step_factor is not set to 365 (days). This should probably not be the case if the IO tables you use are on a yearly basis.",
+                stacklevel=2,
             )
 
         self.steply_factor = (
@@ -217,7 +212,7 @@ class ARIOBaseModel:
         # ####### INITIAL MRIO STATE (in step temporality) ###############
         self._matrix_id = np.eye(self.n_sectors)
         self._matrix_I_sum = np.tile(self._matrix_id, self.n_regions)
-        self.Z_0 = source_mriot.Z.to_numpy()  # type: ignore
+        self.Z_0 = np.ascontiguousarray(source_mriot.Z)
         r"""numpy.ndarray of float: 2-dim square matrix array :math:`\ioz` of size :math:`(n \times m, n \times m)` representing the daily intermediate (transaction) matrix (see :ref:`boario-math-init`)."""
 
         self.Z_C = self._matrix_I_sum @ self.Z_0
@@ -228,8 +223,8 @@ class ARIOBaseModel:
         )
         r"""numpy.ndarray of float: math:`\ioz` normalised by :math:`\ioz^{\sectorsset}`, i.e. representing for each input the share of the total ordered transiting from an industry to another (see :ref:`here <boario-math-z-agg>`)."""
 
-        self.Z_0 = source_mriot.Z.to_numpy() * self.steply_factor
-        self.Y_0 = source_mriot.Y.to_numpy()
+        self.Z_0 = np.ascontiguousarray(source_mriot.Z) * self.steply_factor
+        self.Y_0 = np.ascontiguousarray(source_mriot.Y)
         self.Y_C = self._matrix_I_sum @ self.Y_0
         r"""numpy.ndarray of float: 2-dim matrix array :math:`\ioy^{\sectorsset}` of size :math:`(n, m \times \text{number of final demand categories})` representing the final demand matrix aggregated by inputs (see :ref:`here <boario-math-z-agg>`)."""
 
@@ -238,21 +233,20 @@ class ARIOBaseModel:
         )
         r"""numpy.ndarray of float: math:`\ioy` normalised by :math:`\ioy^{\sectorsset}`, i.e. representing for each input the share of the total ordered transiting from an industry to final demand (see :ref:`here <boario-math-z-agg>`)."""
 
-        self.Y_0 = source_mriot.Y.to_numpy() * self.steply_factor
+        self.Y_0 = np.ascontiguousarray(source_mriot.Y) * self.steply_factor
         r"""numpy.ndarray of float: 2-dim array :math:`\ioy` of size :math:`(n \times m, m \times \text{number of final demand categories})` representing the daily final demand matrix."""
 
         self.X_0 = np.array(source_mriot.x.T).copy().flatten() * self.steply_factor
         r"""numpy.ndarray of float: Array :math:`\iox(0)` of size :math:`n \times m` representing the initial daily gross production."""
 
         value_added: pd.DataFrame = source_mriot.x.T - source_mriot.Z.sum(axis=0)  # type: ignore
-        # value_added = value_added.reindex(sorted(value_added.index), axis=0)
-        # value_added = value_added.reindex(sorted(value_added.columns), axis=1)
-        if (value_added < 0).any().any():  # type: ignore
-            tmp = (value_added[value_added < 0].dropna(axis=1)).columns  # type: ignore
+        if (value_added < 0).any().any():
+            tmp = (value_added[value_added < 0].dropna(axis=1)).columns
             warnings.warn(
                 f"""Found negative values in the value added, will set to 0. Note that industries with null value added will have a null productive capital if it is defined from value added.
                 industries with negative VA: {tmp}
-                """
+                """,
+                stacklevel=2,
             )
 
         value_added[value_added < 0] = 0.0
@@ -265,6 +259,18 @@ class ARIOBaseModel:
         self.tech_mat = (self._matrix_I_sum @ source_mriot.A).to_numpy()  # type: ignore #to_numpy is not superfluous !
         r"""numpy.ndarray of float: 2-dim array :math:`\ioa` of size :math:`(n \times m, n \times m)` representing the technical coefficients matrix."""
 
+        self.Z_0 = np.ascontiguousarray(self.Z_0)  # to_numpy() may be F-ordered
+        self.Z_distrib = np.ascontiguousarray(self.Z_distrib)
+        self._Z_0_3d = as_3d(self.Z_0, self.n_regions, self.n_sectors)
+        self._Z_distrib_3d = as_3d(self.Z_distrib, self.n_regions, self.n_sectors)
+        if (
+            self.Z_0 < 0
+        ).any():  # the cheaper negativity check below relies on Z_0 >= 0
+            warnings.warn(
+                "Z_0 has negative entries; negative-orders check is weaker.",
+                stacklevel=2,
+            )
+
         if productive_capital_vector is not None:
             self.productive_capital = productive_capital_vector
             """numpy.ndarray of float: Array of size :math:`n \times m` representing the estimated stock of capital of each industry."""
@@ -274,7 +280,9 @@ class ARIOBaseModel:
                     self.productive_capital.squeeze().sort_index().to_numpy()
                 )
         elif productive_capital_to_VA_dict is None:
-            warnings.warn("No capital to VA dictionary given, considering 4/1 ratio")
+            warnings.warn(
+                "No capital to VA dictionary given, considering 4/1 ratio", stacklevel=2
+            )
             self.capital_to_VA_ratio = 4
             self.productive_capital = self.VA_0 * self.capital_to_VA_ratio
         else:
@@ -282,19 +290,6 @@ class ARIOBaseModel:
             kratio_ordered = [kratio[k] for k in sorted(kratio.keys())]
             self.capital_to_VA_ratio = np.tile(np.array(kratio_ordered), self.n_regions)
             self.productive_capital = self.VA_0 * self.capital_to_VA_ratio
-
-        # Currently not used, and dubious definition
-        # if value_added.ndim > 1:
-        #     self.regional_production_share = (
-        #         self.VA_0
-        #         / value_added.sum(axis=0).groupby("region").transform("sum").to_numpy()
-        #     )
-        # else:
-        #     self.regional_production_share = (
-        #         self.VA_0 / value_added.groupby("region").transform("sum").to_numpy()
-        #     )
-        # self.regional_production_share = self.regional_production_share.flatten()
-        # r"""numpy.ndarray of float: Array of size :math:`n \times m` representing the estimated share of a sector in its regional economy."""
 
         self.threshold_not_input = (
             self.Z_C > np.tile(self.X_0, (self.n_sectors, 1)) * TECHNOLOGY_THRESHOLD
@@ -426,7 +421,8 @@ class ARIOBaseModel:
         # Note that this creates inconsistencies between inventories and inv_duration
         if (self.inv_duration <= 1).any():
             warnings.warn(
-                f"At least one product has inventory duration lower than the numbers of temporal units in one step ({self.n_temporal_units_by_step}), model will set it to 2 by default, but you should probably check this !"
+                f"At least one product has inventory duration lower than the numbers of temporal units in one step ({self.n_temporal_units_by_step}), model will set it to 2 by default, but you should probably check this !",
+                stacklevel=2,
             )
             self.inv_duration[self.inv_duration <= 1] = 2
 
@@ -456,19 +452,15 @@ class ARIOBaseModel:
         r"""int : The number :math:`m * n` of industries."""
 
         # try:
-        self.final_demand_cat = np.array(sorted(list(pym_mrio.get_Y_categories())))  # type: ignore
+        self.final_demand_cat = np.array(sorted(pym_mrio.get_Y_categories()))
         r"""numpy.ndarray of str: An array of the final demand categories of the model (``["Final demand"]`` if there is only one)"""
 
-        self.n_fd_cat = len(pym_mrio.get_Y_categories())  # type: ignore
+        self.n_fd_cat = len(pym_mrio.get_Y_categories())
         r"""int: The numbers of final demand categories."""
 
         self.all_regions_fd = pd.MultiIndex.from_product(
             [self.regions, self.final_demand_cat], names=["region", "category"]
         )
-        # Not required anymore?
-        # except (KeyError,IndexError):
-        #     self.n_fd_cat = 1
-        #     self.final_demand_cat = pd.Index(["Final demand"], name="category")
 
     ##### PRODUCTION CAPACITY CHANGES #####
     @property
@@ -578,11 +570,10 @@ class ARIOBaseModel:
 
     @prod_cap_delta_arbitrary.setter
     def prod_cap_delta_arbitrary(self, value: npt.NDArray | None):
-        if value is not None:
-            if value.shape != self.X_0.shape:
-                raise ValueError(
-                    f"Incorrect shape: {self.X_0.shape} expected, got {value.shape}"
-                )
+        if value is not None and value.shape != self.X_0.shape:
+            raise ValueError(
+                f"Incorrect shape: {self.X_0.shape} expected, got {value.shape}"
+            )
         self._prod_cap_delta_arbitrary = value
         self.update_prod_delta()
 
@@ -800,8 +791,7 @@ class ARIOBaseModel:
             :,
             (
                 self.n_regions * self.n_sectors + self.n_regions * self.n_fd_cat
-            ) : self.n_regions
-            * self.n_sectors
+            ) : self.n_regions * self.n_sectors
             + self.n_regions * self.n_fd_cat  # After intermediate and final demand
             +
             # up to
@@ -850,8 +840,9 @@ class ARIOBaseModel:
         if indus is not None:
             return indus[
                 :,
-                (self.n_regions * self.n_sectors)
-                * ev_id : (self.n_regions * self.n_sectors)
+                (self.n_regions * self.n_sectors) * ev_id : (
+                    self.n_regions * self.n_sectors
+                )
                 * (ev_id + 1),
             ]
         else:
@@ -862,8 +853,9 @@ class ARIOBaseModel:
         if house is not None:
             return house[
                 :,
-                (self.n_regions * self.n_fd_cat)
-                * ev_id : (self.n_regions * self.n_fd_cat)
+                (self.n_regions * self.n_fd_cat) * ev_id : (
+                    self.n_regions * self.n_fd_cat
+                )
                 * (ev_id + 1),
             ]
         else:
@@ -1084,8 +1076,7 @@ class ARIOBaseModel:
             self.final_demand
             - distributed_production[
                 :,
-                self.n_sectors
-                * self.n_regions : (
+                self.n_sectors * self.n_regions : (
                     self.n_sectors * self.n_regions + self.n_fd_cat * self.n_regions
                 ),
             ]
@@ -1135,17 +1126,13 @@ class ARIOBaseModel:
         """
         matrix_stock_gap = np.zeros(matrix_stock_goal.shape)
         if DEBUG_TRACE:
-            logger.debug("matrix_stock_goal: {}".format(matrix_stock_goal.shape))
-            logger.debug("matrix_stock: {}".format(self.inputs_stock.shape))
+            logger.debug(f"matrix_stock_goal: {matrix_stock_goal.shape}")
+            logger.debug(f"matrix_stock: {self.inputs_stock.shape}")
             logger.debug(
-                "matrix_stock_goal_finite: {}".format(
-                    matrix_stock_goal[np.isfinite(matrix_stock_goal)].shape
-                )
+                f"matrix_stock_goal_finite: {matrix_stock_goal[np.isfinite(matrix_stock_goal)].shape}"
             )
             logger.debug(
-                "matrix_stock_finite: {}".format(
-                    self.inputs_stock[np.isfinite(self.inputs_stock)].shape
-                )
+                f"matrix_stock_finite: {self.inputs_stock[np.isfinite(self.inputs_stock)].shape}"
             )
         matrix_stock_gap[np.isfinite(matrix_stock_goal)] = (
             matrix_stock_goal[np.isfinite(matrix_stock_goal)]
@@ -1159,42 +1146,47 @@ class ARIOBaseModel:
     def calc_orders(self) -> None:
         r"""Computes and sets the orders (intermediate demand) for the next step.
 
-        See :ref:`Order module <boario-math-orders>`
+        Orders are written in place into ``_entire_demand``. Region-wise sums use
+        ``(region, sector, buyer)`` views instead of ``_matrix_I_sum @ ...``.
 
         Raises
         ------
         RuntimeError
             If negative orders are found, which shouldn't happen.
         """
-
-        # total_demand = self.total_demand
-        production_opt = self.production_opt.copy()
-        matrix_stock_goal = np.tile(production_opt, (self.n_sectors, 1)) * self.tech_mat
-        # Check this !
+        m, n = self.n_regions, self.n_sectors
+        stock_goal = self.production_opt * self.tech_mat  # (n, N) by broadcasting
         with np.errstate(invalid="ignore"):
-            matrix_stock_goal *= self.inv_duration[:, np.newaxis]
-        if np.allclose(self.inputs_stock, matrix_stock_goal):
-            matrix_stock_gap = np.zeros(matrix_stock_goal.shape)
+            stock_goal *= self.inv_duration[:, np.newaxis]
+        if np.allclose(self.inputs_stock, stock_goal):
+            stock_gap = np.zeros_like(stock_goal)
         else:
-            matrix_stock_gap = self.calc_matrix_stock_gap(matrix_stock_goal)
-        matrix_stock_gap += (
-            np.tile(self.production, (self.n_sectors, 1)) * self.tech_mat
-        )
+            stock_gap = self.calc_matrix_stock_gap(stock_goal)
+        stock_gap += self.production * self.tech_mat
+
+        orders = as_3d(self._entire_demand[:, : self.n_industries], m, n)  # (m, n, N)
         if self.order_type == "alt":
-            prod_ratio = np.ones(shape=self.X_0.shape)
+            prod_ratio = np.ones(self.X_0.shape)
             np.divide(
                 self.production_cap, self.X_0, out=prod_ratio, where=self.X_0 != 0
             )
-            Z_prod = self.Z_0 * prod_ratio[:, np.newaxis]
-            Z_Cprod = np.tile(self._matrix_I_sum @ Z_prod, (self.n_regions, 1))
-            out = np.zeros(shape=Z_prod.shape)
-            np.divide(Z_prod, Z_Cprod, out=out, where=Z_Cprod != 0)
-            tmp = np.tile(matrix_stock_gap, (self.n_regions, 1)) * out
+            pr = prod_ratio.reshape(m, n)
+            # Z_C(prod)[s, j] = sum_r pr[r, s] * Z_0[r, s, j]  (was I_sum @ (Z_0 * pr))
+            z_c = np.einsum("rs,rsj->sj", pr, self._Z_0_3d)
+            ratio = np.zeros_like(z_c)
+            np.divide(stock_gap, z_c, out=ratio, where=z_c != 0)
+            # orders = Z_0 * pr * ratio, with Z_0 >= 0 and pr >= 0, so ratio >= 0 suffices
+            if (ratio < 0).any():
+                raise RuntimeError("Negative orders computed")
+            np.multiply(self._Z_0_3d, pr[:, :, np.newaxis], out=orders)
+            orders *= ratio  # broadcasts over regions
         else:
-            tmp = np.tile(matrix_stock_gap, (self.n_regions, 1)) * self.Z_distrib
-        if (tmp < 0).any():
-            raise RuntimeError("Negative orders computed")
-        self.intermediate_demand = tmp
+            if (stock_gap < 0).any():
+                raise RuntimeError("Negative orders computed")
+            np.multiply(self._Z_distrib_3d, stock_gap, out=orders)
+
+        self._intermediate_demand_tot = _fast_sum(self.intermediate_demand, axis=1)
+        self._entire_demand_tot = _fast_sum(self.entire_demand, axis=1)
 
     def calc_overproduction(self) -> None:
         r"""Computes and updates the overproduction vector.

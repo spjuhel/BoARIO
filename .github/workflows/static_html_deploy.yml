@@ -1,60 +1,61 @@
-# Simple workflow for deploying static content to GitHub Pages
 name: Build and deploy static content to Pages
 
 on:
-  # Runs on pushes targeting the default branch
   push:
     branches: ["main", "develop"]
-
-  # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
   contents: read
   pages: write
   id-token: write
 
-# Allow one concurrent deployment
 concurrency:
   group: "pages"
   cancel-in-progress: true
 
 jobs:
-  # Single deploy job since we're just deploying
-   build:
+  build:
     runs-on: ubuntu-latest
-    environment: github-pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Checkout repository
       - uses: actions/checkout@v7
         with:
-          ref: develop
-      - name: Install poetry
-        run: pipx install poetry
-      - name: Install dot
-        run: sudo apt update && sudo apt install -y pandoc graphviz
-      - uses: actions/setup-python@v7
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.1.0
         with:
-          python-version: "3.10"
-          cache: 'poetry'
-      - name: Install the project dependencies
-        run: poetry install
-      - name: build
+          enable-cache: true
+
+      - name: Install project dependencies
+        run: uv sync --locked --group dev --group doc
+
+      - name: Install pandoc and graphviz
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pandoc graphviz
+
+      - name: Fetch tags and develop ref for shared docs config
         run: |
-          # ... installation of all tools ...
-          # get all tags, and run a python script
-          # which you find below to build all documents
-          git fetch --tags
-          cd docs
-          poetry run ipython kernel install --name "boario" --user
-          poetry run python ./source/build_docs.py
+          git fetch --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main +refs/heads/develop:refs/remotes/origin/develop
+          git fetch --tags --force
+
+      - name: Register Jupyter kernel
+        run: uv run --no-sync ipython kernel install --name "boario" --user
+
+      - name: Build documentation
+        run: cd docs && uv run --project .. --no-sync python ./source/build_docs.py
+
       - name: Setup Pages
         uses: actions/configure-pages@v6
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          # Upload entire repository
-          path: 'docs/pages'
+          path: "docs/pages"
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5

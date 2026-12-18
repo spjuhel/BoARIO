@@ -1,8 +1,13 @@
 name: CI
-on: pull_request
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop]
 
 jobs:
-  ci:
+  test:
     strategy:
       fail-fast: false
       matrix:
@@ -11,15 +16,20 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - name: Install poetry
-        run: pipx install poetry
-      - uses: actions/setup-python@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.1.0
         with:
           python-version: ${{ matrix.python-version }}
-          cache: 'poetry'
-      - name: Install the project dependencies
-        run: poetry install
-      - name: Run black
-        run: poetry run black --check --verbose ./boario
-      - name: Run the automated tests (for example)
-        run: poetry run pytest -v
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Lint with ruff
+        run: uv run --no-sync ruff check
+
+      - name: Run tests
+        run: uv run --no-sync pytest -v
