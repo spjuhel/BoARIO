@@ -20,14 +20,18 @@ permissions:
 
 jobs:
   tag-and-build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout main
+        uses: actions/checkout@v7
         with:
+          ref: refs/heads/main
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: true
 
       - name: Install uv
         uses: astral-sh/setup-uv@v8.1.0
@@ -82,52 +86,57 @@ jobs:
           path: dist/*
 
   publish:
-      needs: tag-and-build
-      runs-on: ubuntu-latest
-      environment: pypi # Optional: add approval reviewers in GitHub repo settings
-      permissions:
-        id-token: write # Needed for PyPI Trusted Publishing (OIDC)
-        contents: write # Needed to create the GitHub Release and upload assets
-      steps:
-        - uses: actions/checkout@v7
-          with:
-            fetch-depth: 0
-            ref: ${{ needs.tag-and-build.outputs.tag }}
+    needs: tag-and-build
+    if: github.ref == 'refs/heads/main' && needs.tag-and-build.result == 'success'
+    runs-on: ubuntu-latest
+    environment: pypi # Optional: add approval reviewers in GitHub repo settings
+    permissions:
+      id-token: write # Needed for PyPI Trusted Publishing (OIDC)
+      contents: write # Needed to create the GitHub Release and upload assets
+    steps:
+      - name: Checkout tagged release commit
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.tag-and-build.outputs.tag }}
 
-        - name: Install uv
-          uses: astral-sh/setup-uv@v8.1.0
-          with:
-            enable-cache: true
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.1.0
+        with:
+          enable-cache: true
 
-        - name: Download build artifacts
-          uses: actions/download-artifact@v4
-          with:
-            name: dist-packages
-            path: dist
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-packages
+          path: dist
 
-        - name: Publish to PyPI
-          run: uv publish
+      - name: Publish to PyPI
+        run: uv publish
 
-        - name: Create GitHub Release with generated notes and artifacts
-          env:
-            GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-            TAG_NAME: ${{ needs.tag-and-build.outputs.tag }}
-          run: |
-            gh release create "$TAG_NAME" ./dist/* \
-              --title "$TAG_NAME" \
-              --generate-notes \
-              --verify-tag
+      - name: Create GitHub Release with generated notes and artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ needs.tag-and-build.outputs.tag }}
+        run: |
+          gh release create "$TAG_NAME" ./dist/* \
+            --title "$TAG_NAME" \
+            --generate-notes \
+            --verify-tag
 
   sync-develop:
     needs: publish
+    if: github.ref == 'refs/heads/main' && needs.publish.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout repository
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: true
 
       - name: Merge main back into develop
         shell: bash
