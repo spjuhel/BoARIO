@@ -1,65 +1,113 @@
 import os
+import shutil
 import subprocess
+from pathlib import Path
 
 
-# a single build step, which keeps conf.py and versions.yaml at the main branch
-# in general we use environment variables to pass values to conf.py, see below
-# and runs the build as we did locally
-def build_doc(version, language, tag):
-    subprocess.run(
-        f"echo '================= Will try to build for {(version, language, tag)} ================'",
-        shell=True,
+def _run(cmd: list[str], *, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        cmd,
+        cwd=cwd,
+        check=True,
+        text=True,
+        stdout=subprocess.PIPE if cmd[0] == "git" and cmd[1] == "tag" else None,
     )
+
+
+def _resolve_shared_ref(repo_root: Path) -> str:
+    for ref in ("origin/develop", "develop"):
+        probe = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", ref],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+        )
+        if probe.returncode == 0:
+            return ref
+    raise RuntimeError(
+        "Could not resolve 'origin/develop' or 'develop'. "
+        "Fetch origin/develop before running build_docs.py."
+    )
+
+
+def build_doc(version: str, language: str, tag: str, repo_root: Path, shared_ref: str) -> None:
+    print(f"================= Will try to build for {(version, language, tag)} ================")
     os.environ["current_version"] = version
     os.environ["SOURCEDIR"] = "source"
     os.environ["BUILDDIR"] = "build"
     os.environ["current_language"] = language
-    subprocess.run("git checkout -f --detach " + tag, shell=True)
-    subprocess.run("git checkout develop -- ./source/conf.py", shell=True)
-    subprocess.run("git checkout develop -- ./source/versions.yaml", shell=True)
-    subprocess.run("make html", shell=True)
+
+    _run(["git", "checkout", "-f", "--detach", tag], cwd=repo_root)
+    _run(["git", "clean", "-fd", "-e", "pages", "-e", "build"], cwd=repo_root)
+    _run(
+        ["git", "checkout", shared_ref, "--", "source/conf.py", "source/versions.yaml"],
+        cwd=repo_root,
+    )
+    _run(["make", "html"], cwd=repo_root / "docs")
 
 
-# a move dir method because we run multiple builds and bring the html folders to a
-# location which we then push to github pages
-def move_dir(src, dst):
-    subprocess.run(f"echo 'Moving from {src} to {dst}'", shell=True)
-    subprocess.run(["mkdir", "-p", dst])
-    subprocess.run("mv " + src + "* " + dst, shell=True)
+def move_dir(src: Path, dst: Path) -> None:
+    print(f"Moving from {src} to {dst}")
+    dst.mkdir(parents=True, exist_ok=True)
+    if not src.exists():
+        raise FileNotFoundError(f"Expected built docs directory does not exist: {src}")
+
+    for item in src.iterdir():
+        target = dst / item.name
+        if target.exists():
+            if target.is_dir():
+                shutil.rmtree(target)
+            else:
+                target.unlink()
+        shutil.move(str(item), str(target))
+
+
+def _get_filtered_tags(repo_root: Path) -> list[str]:
+    result = subprocess.run(
+        ["git", "tag", "--sort=v:refname"],
+        cwd=repo_root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    excluded_exact = {f"v0.5.{i}" for i in range(8)}
+    tags: list[str] = []
+    for raw in result.stdout.splitlines():
+        tag = raw.strip()
+        if not tag:
+            continue
+        if tag.startswith(("v0.1.", "v0.2.", "v0.3.", "v0.4.")):
+            continue
+        if tag in excluded_exact:
+            continue
+        tags.append(tag)
+    return tags
 
 
 if __name__ == "__main__":
-    # to separate a single local build from all builds we have a flag, see conf.py
+    docs_dir = Path(__file__).resolve().parent.parent
+    repo_root = docs_dir.parent
+
     os.environ["build_all_docs"] = str(True)
     os.environ["pages_root"] = "https://spjuhel.github.io/BoARIO"
 
-    tags = subprocess.run(
-        "git tag | grep -v 'v0.[1234].*' | grep -v 'v0.5.[01234567]'",
-        shell=True,
-        stdout=subprocess.PIPE,
-        text=True,
-    ).stdout.splitlines()
+    # Ensure remote tracking refs and tags are available when run from CI
+    subprocess.run(
+        ["git", "fetch", "origin", "--tags", "--force"],
+        cwd=repo_root,
+        check=False,
+    )
 
-    subprocess.run(f"echo 'Found following tags to build: {tags}'", shell=True)
+    shared_ref = _resolve_shared_ref(repo_root)
+    tags = _get_filtered_tags(repo_root)
+    print(f"Found following tags to build: {tags}")
 
-    # manually the main branch build in the current supported languages
-    build_doc("stable", "en", "origin/main")
-    move_dir("./build/html/", "./pages/")
-    build_doc("latest", "en", "origin/develop")
-    move_dir("./build/html/", "./pages/develop")
-    # build_doc("latest", "de", "main")
-    # move_dir("./_build/html/", "../pages/de/")
+    build_doc("stable", "en", "origin/main", repo_root, shared_ref)
+    move_dir(docs_dir / "build/html", docs_dir / "pages")
+
+    build_doc("latest", "en", shared_ref, repo_root, shared_ref)
+    move_dir(docs_dir / "build/html", docs_dir / "pages/develop")
+
     for tag in tags:
-        build_doc(tag[1:], "en", tag)
-        move_dir("./build/html/", "./pages/" + tag[1:] + "/" + "en" + "/")
-
-    # # reading the yaml file
-    # with open("./source/versions.yaml", "r") as yaml_file:
-    #     docs = yaml.safe_load(yaml_file)
-
-    #     # and looping over all values to call our build with version, language and its tag
-    # for version, details in docs.items():
-    #     tag = details.get("tag", version)
-    #     for language in details.get("languages", ["en"]):
-    #         build_doc(version, language, tag)
-    #         move_dir("./build/html/", "./pages/" + version + "/" + language + "/")
+        build_doc(tag[1:], "en", tag, repo_root, shared_ref)
+        move_dir(docs_dir / "build/html", docs_dir / "pages" / tag[1:] / "en")

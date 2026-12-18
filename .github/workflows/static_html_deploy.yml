@@ -11,7 +11,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: "pages-${{ github.ref_name }}"
+  group: "pages"
   cancel-in-progress: true
 
 jobs:
@@ -21,6 +21,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Checkout repository
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -35,6 +36,11 @@ jobs:
 
       - name: Install pandoc and graphviz
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pandoc graphviz
+
+      - name: Fetch tags and develop ref for shared docs config
+        run: |
+          git fetch --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main +refs/heads/develop:refs/remotes/origin/develop
+          git fetch --tags --force
 
       - name: Register Jupyter kernel
         run: uv run --no-sync ipython kernel install --name "boario" --user
