@@ -160,7 +160,8 @@ class ARIOBaseModel:
             )
         except AttributeError:
             warnings.warn(
-                "It seems the MRIOT you loaded doesn't have metadata to print."
+                "It seems the MRIOT you loaded doesn't have metadata to print.",
+                stacklevel=2,
             )
 
         source_mriot = lexico_reindex(pym_mriot)
@@ -170,7 +171,8 @@ class ARIOBaseModel:
 
         if hasattr(source_mriot, "monetary_factor"):
             warnings.warn(
-                f"Custom monetary factor found in the IOSystem, continuing with this one ({source_mriot.monetary_factor})"
+                f"Custom monetary factor found in the IOSystem, continuing with this one ({source_mriot.monetary_factor})",
+                stacklevel=2,
             )
             self.monetary_factor = source_mriot.monetary_factor
         else:
@@ -185,7 +187,8 @@ class ARIOBaseModel:
 
         if self.iotable_year_to_temporal_unit_factor != 365:
             warnings.warn(
-                "iotable_to_daily_step_factor is not set to 365 (days). This should probably not be the case if the IO tables you use are on a yearly basis."
+                "iotable_to_daily_step_factor is not set to 365 (days). This should probably not be the case if the IO tables you use are on a yearly basis.",
+                stacklevel=2,
             )
 
         self.steply_factor = (
@@ -242,7 +245,8 @@ class ARIOBaseModel:
             warnings.warn(
                 f"""Found negative values in the value added, will set to 0. Note that industries with null value added will have a null productive capital if it is defined from value added.
                 industries with negative VA: {tmp}
-                """
+                """,
+                stacklevel=2,
             )
 
         value_added[value_added < 0] = 0.0
@@ -262,7 +266,10 @@ class ARIOBaseModel:
         if (
             self.Z_0 < 0
         ).any():  # the cheaper negativity check below relies on Z_0 >= 0
-            warnings.warn("Z_0 has negative entries; negative-orders check is weaker.")
+            warnings.warn(
+                "Z_0 has negative entries; negative-orders check is weaker.",
+                stacklevel=2,
+            )
 
         if productive_capital_vector is not None:
             self.productive_capital = productive_capital_vector
@@ -273,7 +280,9 @@ class ARIOBaseModel:
                     self.productive_capital.squeeze().sort_index().to_numpy()
                 )
         elif productive_capital_to_VA_dict is None:
-            warnings.warn("No capital to VA dictionary given, considering 4/1 ratio")
+            warnings.warn(
+                "No capital to VA dictionary given, considering 4/1 ratio", stacklevel=2
+            )
             self.capital_to_VA_ratio = 4
             self.productive_capital = self.VA_0 * self.capital_to_VA_ratio
         else:
@@ -412,7 +421,8 @@ class ARIOBaseModel:
         # Note that this creates inconsistencies between inventories and inv_duration
         if (self.inv_duration <= 1).any():
             warnings.warn(
-                f"At least one product has inventory duration lower than the numbers of temporal units in one step ({self.n_temporal_units_by_step}), model will set it to 2 by default, but you should probably check this !"
+                f"At least one product has inventory duration lower than the numbers of temporal units in one step ({self.n_temporal_units_by_step}), model will set it to 2 by default, but you should probably check this !",
+                stacklevel=2,
             )
             self.inv_duration[self.inv_duration <= 1] = 2
 

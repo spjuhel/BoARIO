@@ -681,7 +681,8 @@ class Event(ABC):
             warnings.warn(
                 UserWarning(
                     "Multiple presence of the same sector in affected sectors. (Will remove duplicate)"
-                )
+                ),
+                stacklevel=2,
             )
             _sectors = _sectors.drop_duplicates()
 
@@ -689,7 +690,8 @@ class Event(ABC):
             warnings.warn(
                 UserWarning(
                     "Multiple presence of the same region in affected region. (Will remove duplicate)"
-                )
+                ),
+                stacklevel=2,
             )
             _regions = _regions.drop_duplicates()
         return pd.MultiIndex.from_product(
@@ -927,7 +929,8 @@ class EventKapitalDestroyed(Event, ABC):
     def _check_negligeable_impact(self, impact: pd.Series):
         if (impact < LOW_DEMAND_THRESH / self.event_monetary_factor).all():
             warnings.warn(
-                "Impact is too small to be considered by the model and will be ignored. Check you units perhaps ?"
+                "Impact is too small to be considered by the model and will be ignored. Check you units perhaps ?",
+                stacklevel=2,
             )
         if negligeable := (
             impact < LOW_DEMAND_THRESH / self.event_monetary_factor

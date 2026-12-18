@@ -90,6 +90,7 @@ include = ["boario", "boario.utils"]  # package names should match these glob pa
 exclude = []  # exclude packages matching these glob patterns (empty by default)
 
 [tool.ruff]
+line-length = 88
 exclude = ["**/node_modules",
     "**/__pycache__",
     "src/",
@@ -100,6 +101,10 @@ exclude = ["**/node_modules",
     "tests/",
     "dist/"
 ]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
 
 [tool.pytest.ini_options]
 addopts = "--cov=boario --cov-report html --cov-report json --cov-report lcov"

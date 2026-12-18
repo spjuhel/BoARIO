@@ -403,14 +403,20 @@ class Simulation:
                 self.n_temporal_units_simulated = self.current_temporal_unit
                 if step_res == 1:
                     self.has_crashed = True
-                    warnings.warn(f"""Economy seems to have crashed.
+                    warnings.warn(
+                        f"""Economy seems to have crashed.
                     - At step : {self.current_temporal_unit}
-                    """)
+                    """,
+                        stacklevel=2,
+                    )
                     break
                 elif self._monotony_checker > 3:
-                    warnings.warn(f"""Economy seems to have found an equilibrium
+                    warnings.warn(
+                        f"""Economy seems to have found an equilibrium
                     - At step : {self.current_temporal_unit}
-                    """)
+                    """,
+                        stacklevel=2,
+                    )
             bar.finish()
         else:
             for _ in run_range:
@@ -418,14 +424,20 @@ class Simulation:
                 self.n_temporal_units_simulated = self.current_temporal_unit
                 if step_res == 1:
                     self.has_crashed = True
-                    warnings.warn(f"""Economy or model seems to have crashed.
+                    warnings.warn(
+                        f"""Economy or model seems to have crashed.
                     - At step : {self.current_temporal_unit}
-                    """)
+                    """,
+                        stacklevel=2,
+                    )
                     break
                 elif self._monotony_checker > 3:
-                    warnings.warn(f"""Economy seems to have found an equilibrium
+                    warnings.warn(
+                        f"""Economy seems to have found an equilibrium
                     - At step : {self.current_temporal_unit}
-                    """)
+                    """,
+                        stacklevel=2,
+                    )
                     break
 
         if self._files_to_record:
@@ -716,7 +728,8 @@ class Simulation:
             and ev.event_monetary_factor != self.model.monetary_factor
         ):
             warnings.warn(
-                f"Event monetary factors ({ev.event_monetary_factor}), differs from model monetary factor ({self.model.monetary_factor}). Will automatically adjust."
+                f"Event monetary factors ({ev.event_monetary_factor}), differs from model monetary factor ({self.model.monetary_factor}). Will automatically adjust.",
+                stacklevel=2,
             )
 
     def regions_compatible(self, regions: RegionsList):
